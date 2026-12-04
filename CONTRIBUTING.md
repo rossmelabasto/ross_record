@@ -8,3 +8,4 @@ Thanks for wanting to improve record! Issues and pull requests are welcome, in E
   `pactl load-module module-null-sink sink_name=test` and `record -i test.monitor`.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`…) and versions follow SemVer.
 - When you bump the version, change `VERSION=` in `bin/record` and add the entry to `CHANGELOG.md`.
+- Every change worth explaining gets an entry in [docs/devlog.md](docs/devlog.md) (symptom, cause, fix, evidence, lessons); it is the base for blog posts.
