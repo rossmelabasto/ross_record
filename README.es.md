@@ -60,6 +60,7 @@ record -l                       # lista micrófonos; -i <nombre> elige uno
 
 ## Cómo funciona
 
+0. Al apretar Ctrl+C sigue grabando 1 s más (`-T SEG` lo cambia, `0` para parar ya) y lo muestra en pantalla, así nunca se corta el final de lo último que dijiste. La captura usa una latencia de 50 ms: antes SoX iba casi 2 s atrasado y perdía ese final.
 1. La fuente se obtiene con `pactl get-default-source` (el dispositivo "default" de SoX no siempre ve el de PipeWire) y SoX la graba en mono, mostrando su medidor.
 2. Con `-s`, el efecto `silence` de SoX solo guarda por encima del 1 % y para tras `SEC` segundos por debajo.
 3. Con `-c`, la toma pasa por `highpass 80` (quita el ruido grave) y `norm -1` (normaliza a −1 dB).

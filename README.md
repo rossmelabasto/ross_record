@@ -64,6 +64,7 @@ record -l                       # list microphones; -i <name> picks one
 |---|---|
 | `-s [SEC]` | Start when there is sound, stop after `SEC` seconds of silence (default 3) |
 | `-d DUR` | Maximum duration: seconds or `m:ss` |
+| `-T SEC` | After Ctrl+C keep recording SEC more seconds so the end is never cut (default 1, `0` = stop right away) |
 | `-c` | Clean up afterwards: remove low rumble and normalize volume |
 | `-f FMT` | Format: `ogg` (default), `flac`, `wav`, `mp3` |
 | `-i SOURCE` | PipeWire source (default: the system one; see `-l`) |

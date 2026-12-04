@@ -8,7 +8,7 @@
 # `pactl get-default-source` and passed by name.
 set -u
 
-VERSION="0.1.0"
+VERSION="0.2.0"
 
 DIR="${RECORD_DIR:-$HOME/Recordings}"
 FMT="ogg"
@@ -16,6 +16,7 @@ SOURCE=""
 SILENCE=""
 LIMIT=""
 CLEAN=0
+TAIL="${RECORD_TAIL:-1}"   # seconds kept after Ctrl+C so the end of the last word is never cut
 LANG_SPOKEN="${TRANSCRIBE_LANG:-auto}"
 MODE="ask"   # ask | screen | txt | none
 
@@ -30,12 +31,15 @@ ${BADGE} record ${X} record audio from the microphone, with a live level meter
 ${BOLD}Usage:${X} record [options] [name]
 
   Saves to ${DIR}/YYYY-MM-DD_HH-MM-SS[_name].${FMT}
-  Ctrl+C stops recording. Then it asks whether to transcribe it.
+  Ctrl+C stops recording (it keeps ${TAIL}s more so the end isn't cut). Then it asks
+  whether to transcribe it.
 
 ${BOLD}Options:${X}
   -s [SEC]   stop after SEC seconds of silence (default 3) and only start
              saving once there is sound
   -d DUR     maximum duration: seconds or m:ss (e.g. 90, 5:00)
+  -T SEC     after Ctrl+C keep recording SEC seconds so nothing is cut (default
+             ${TAIL}; 0 = stop right away). Ctrl+C twice stops at once
   -c         clean up afterwards: remove low rumble and normalize volume
   -f FMT     format: ogg (default), flac, wav, mp3
   -i SOURCE  PipeWire source (default: the system one; see -l)
@@ -76,9 +80,10 @@ source_label() {
 # Let SoX's live meter through (lines ending in \r) and hide the input file
 # details and the final "Aborted."/"Done.". Ignores Ctrl+C so output isn't cut.
 meter_only() {
-  perl -e '$SIG{INT}="IGNORE"; $|=1; my $b="";
+  perl -e '$SIG{INT}="IGNORE"; $|=1; my $b=""; my $go=0;
     while (read(STDIN, my $c, 1)) { $b .= $c;
       if ($c eq "\r" || $c eq "\n") {
+        if (!$go && $b =~ /^In:/) { $go=1; print "\r\e[2K$ENV{REC_BANNER}\n" }
         print $b unless $b =~ /^(Input File|Channels|Sample Rate|Precision|Sample Encoding|Aborted|Done|\s*$)/;
         $b = "" } }
     print $b'
@@ -95,6 +100,7 @@ while (( i < ${#args[@]} )); do
     -s) next="${args[$((i+1))]:-}"
         if [[ "$next" =~ ^[0-9]+([.][0-9]+)?$ ]]; then SILENCE="$next"; ((i++)); else SILENCE=3; fi ;;
     -d) LIMIT="${args[$((i+1))]:-}"; ((i++)); [[ -n "$LIMIT" ]] || die "-d needs a duration" ;;
+    -T) TAIL="${args[$((i+1))]:-}"; ((i++)); [[ "$TAIL" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "-T needs a number of seconds" ;;
     -c) CLEAN=1 ;;
     -f) FMT="${args[$((i+1))]:-}"; ((i++))
         [[ "$FMT" =~ ^(ogg|flac|wav|mp3)$ ]] || die "unsupported format: $FMT (ogg, flac, wav, mp3)" ;;
@@ -136,11 +142,32 @@ hint="Ctrl+C to stop"
 [[ -n "$LIMIT" ]] && hint="$hint · max $LIMIT"
 printf '%s%s → %s%s\n\n' "$D" "$hint" "$SHORT" "$X"
 
-# Ctrl+C: SoX gets it, closes the file properly and the script carries on.
+# Ctrl+C: it must NOT reach SoX straight away, or the last word gets cut (SoX closes the
+# file at once and whatever PipeWire still had buffered is lost). SoX runs in its own
+# session (setsid), so the terminal's Ctrl+C only reaches this script; the handler keeps
+# recording for $TAIL seconds, shows it, and then sends the signal to SoX itself.
 # (A handler, not `trap '' INT`: an ignored signal is inherited and SoX wouldn't stop.)
-trap ':' INT
-sox -q -S -t pulseaudio "$SOURCE" -c 1 "${quality[@]}" "$OUT" "${effects[@]}" 2>&1 | meter_only
+export REC_BANNER="${R}${BOLD}● REC${X} ${BOLD}speak now${X} ${D}· Ctrl+C when you finish (it keeps ${TAIL}s more, nothing is cut)${X}"
+printf '%s… starting the microphone%s' "$D" "$X"
+SOXPID=""; stopping=0
+finish() {
+  if [[ -z "$SOXPID" ]] || (( stopping )) || ! awk -v t="$TAIL" 'BEGIN { exit !(t > 0) }'; then
+    [[ -n "$SOXPID" ]] && kill -INT "$SOXPID" 2>/dev/null
+    return
+  fi
+  stopping=1
+  printf '\n%s■ stopping%s %s· still recording %ss so the end isn'"'"'t cut (Ctrl+C again: stop now)%s\n' "$R$BOLD" "$X" "$D" "$TAIL" "$X"
+  ( sleep "$TAIL"; kill -INT "$SOXPID" 2>/dev/null ) &
+}
+trap finish INT
+fifo_dir=$(mktemp -d); mkfifo "$fifo_dir/meter"
+meter_only < "$fifo_dir/meter" & METERPID=$!
+runner=(); command -v setsid >/dev/null && runner=(setsid)
+PULSE_LATENCY_MSEC="${RECORD_LATENCY:-50}" "${runner[@]}" sox -q -S -t pulseaudio "$SOURCE" -c 1 "${quality[@]}" "$OUT" "${effects[@]}" 2> "$fifo_dir/meter" & SOXPID=$!
+while kill -0 "$SOXPID" 2>/dev/null; do wait "$SOXPID" 2>/dev/null; done
 trap - INT
+wait "$METERPID" 2>/dev/null
+rm -rf "$fifo_dir"
 echo
 
 if [[ ! -s "$OUT" ]]; then
